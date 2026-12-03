@@ -91,9 +91,9 @@ run "api_allows_browser_calls_from_the_cloudfront_site_only" {
 }
 
 # 🎯 Module 6 challenge: uncomment this test, then make it pass.
-# run "table_has_point_in_time_recovery_enabled" {
-#   assert {
-#     condition     = aws_dynamodb_table.items.point_in_time_recovery[0].enabled
-#     error_message = "The items table must have point-in-time recovery enabled."
-#   }
-# }
+run "table_has_point_in_time_recovery_enabled" {
+  assert {
+    condition     = aws_dynamodb_table.items.point_in_time_recovery[0].enabled
+    error_message = "The items table must have point-in-time recovery enabled."
+  }
+}
