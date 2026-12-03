@@ -66,3 +66,4 @@ Create the runner once with `terraform -chdir=infra/runner apply -var-file=../se
 ## Security
 
 This repository contains no credentials. GitHub stores only role ARNs and the Region, as Actions **variables**. The smoke-test token is generated with an ephemeral value and stored write-only, so it's never in the Terraform state.
+Checked by Checkov on every pull request.
