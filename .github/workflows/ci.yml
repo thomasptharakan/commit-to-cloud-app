@@ -1,0 +1,86 @@
+# Module 3: checks that run on every pull request.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  id-token: write
+  contents: read
+  # 🎯 CHALLENGE: the "Post plan" step needs one more permission. Which one?
+
+jobs:
+  test:
+    # Runs on your AWS CodeBuild runner (infra/runner, from Module 1): a fresh, single-use runner for each job.
+    runs-on: codebuild-commit-to-cloud-runner-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.17.2
+          terraform_wrapper: false
+
+      - name: Formatting
+        run: terraform fmt -check -recursive infra
+
+      # Every config is checked offline: terraform test mocks AWS, so this job needs no AWS credentials.
+      # The results also go to the run's Summary page.
+      - name: Validate and unit test every config
+        run: |
+          set -o pipefail
+          echo "### Terraform tests" >> "$GITHUB_STEP_SUMMARY"
+          for dir in infra/runner infra/github-oidc infra/app infra/containers; do
+            echo "::group::$dir"
+            terraform -chdir=$dir init -backend=false -input=false
+            terraform -chdir=$dir validate
+            terraform -chdir=$dir test -no-color | tee test.txt
+            echo "- \`$dir\`: $(tail -n 1 test.txt)" >> "$GITHUB_STEP_SUMMARY"
+            echo "::endgroup::"
+          done
+
+      # 🎯 Module 6: turn on Checkov, so every pull request checks the Terraform code against AWS best practices.
+      # - name: Policy as code (Checkov)
+      #   run: |
+      #     set -o pipefail
+      #     python3 --version  # Checkov 3.4.8 needs Python 3.10 or later
+      #     python3 -m pip install --quiet checkov==3.4.8
+      #     checkov -d infra --framework terraform --quiet --compact | tee checkov.txt
+      #     echo "### Checkov: $(grep 'Passed checks' checkov.txt)" >> "$GITHUB_STEP_SUMMARY"
+
+  plan:
+    # Runs on your AWS CodeBuild runner (infra/runner, from Module 1): a fresh, single-use runner for each job.
+    runs-on: codebuild-commit-to-cloud-runner-${{ github.run_id }}-${{ github.run_attempt }}
+    needs: test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.17.2
+          terraform_wrapper: false
+
+      - name: Configure AWS credentials (read-only pull request role)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_PR_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gha-pr-${{ github.event.number }}
+
+      # Read the dev state, and look at AWS as the read-only TerraformPlanRole.
+      - name: Point Terraform at the state bucket and TerraformPlanRole
+        run: |
+          ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+          echo "TF_CLI_ARGS_init=-backend-config=bucket=commit-to-cloud-tfstate-$ACCOUNT-$AWS_REGION" >> "$GITHUB_ENV"
+          echo "TF_VAR_terraform_role_arn=arn:aws:iam::$ACCOUNT:role/TerraformPlanRole" >> "$GITHUB_ENV"
+
+      # -lock=false: the pull request role can read the state, but not write a lock file.
+      - name: What would change in dev?
+        run: |
+          set -o pipefail  # a failing command before | tee fails the step
+          terraform -chdir=infra/app init -input=false -backend-config=env/dev.s3.tfbackend
+          terraform -chdir=infra/app plan -lock=false -input=false -no-color \
+            -var env_name=dev -var app_version=${{ github.event.pull_request.head.sha }} -var run_id=${{ github.run_id }} 2>&1 | tee plan.txt
+
+      # 🎯 CHALLENGE: post plan.txt as a comment on the pull request.
+      #    Hint: actions/github-script@v9 gives you an authenticated `github` client.
+      # - name: Post plan
