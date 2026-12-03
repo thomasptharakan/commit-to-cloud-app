@@ -20,7 +20,7 @@ jobs:
       - name: Configure AWS credentials (OIDC, no access keys)
         uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-to-assume: arn:aws:iam::242201295856:role/GitHubDeploy-prod
           aws-region: ${{ vars.AWS_REGION }}
           role-session-name: gha-${{ github.run_id }}
 
