@@ -1,0 +1,28 @@
+# Module 2: prove GitHub Actions can get short-lived AWS credentials with OIDC.
+name: Hello AWS
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/hello-aws.yml
+
+# id-token: write lets the job request an OIDC token from GitHub.
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  whoami:
+    # Runs on your AWS CodeBuild runner (infra/runner, from Module 1): a fresh, single-use runner for each job.
+    runs-on: codebuild-commit-to-cloud-runner-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Configure AWS credentials (OIDC, no access keys)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gha-${{ github.run_id }}
+
+      - name: Who am I?
+        run: aws sts get-caller-identity
