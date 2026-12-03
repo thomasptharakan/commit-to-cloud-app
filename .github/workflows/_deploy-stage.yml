@@ -1,0 +1,76 @@
+# Module 4: reusable workflow that deploys ONE environment. Called by deploy.yml.
+name: Deploy environment
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub environment (dev or prod). Sets the approval rules and the role to assume.
+        type: string
+        required: true
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    # Runs on your AWS CodeBuild runner (infra/runner, from Module 1): a fresh, single-use runner for each job.
+    runs-on: codebuild-commit-to-cloud-runner-${{ github.run_id }}-${{ github.run_attempt }}
+    # The environment decides which AWS_ROLE_ARN variable this job sees, and whether it waits for approval.
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Make sure jq is installed
+        run: command -v jq >/dev/null || { if command -v sudo >/dev/null; then S=sudo; fi; $S dnf install -y jq || $S apt-get install -y jq; }
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.17.2
+          terraform_wrapper: false
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gha-${{ inputs.environment }}-${{ github.run_id }}
+
+      # Terraform keeps its state in the workshop's state bucket, and makes changes as TerraformDeployRole.
+      - name: Point Terraform at the state bucket and TerraformDeployRole
+        run: |
+          ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+          echo "TF_CLI_ARGS_init=-backend-config=bucket=commit-to-cloud-tfstate-$ACCOUNT-$AWS_REGION" >> "$GITHUB_ENV"
+          echo "TF_VAR_terraform_role_arn=arn:aws:iam::$ACCOUNT:role/TerraformDeployRole" >> "$GITHUB_ENV"
+
+      - name: Terraform init (${{ inputs.environment }} state)
+        run: terraform -chdir=infra/app init -input=false -backend-config=env/${{ inputs.environment }}.s3.tfbackend
+
+      - name: Unit tests
+        run: terraform -chdir=infra/app test
+
+      - name: Deploy ${{ inputs.environment }}
+        run: |
+          terraform -chdir=infra/app apply -auto-approve -input=false -var env_name=${{ inputs.environment }} -var app_version=${{ github.sha }} -var run_id=${{ github.run_id }}
+          terraform -chdir=infra/app output -json > outputs.json
+
+      - name: Smoke test
+        run: |
+          set -o pipefail  # a failing command before | tee fails the step
+          API_URL=$(jq -r '.api_url.value' outputs.json)
+          echo "API_URL=$API_URL" >> "$GITHUB_ENV"
+          curl -fsS --retry 6 --retry-delay 5 --retry-all-errors "$API_URL/" | tee response.json
+          echo  # the response has no trailing newline
+          jq -e --arg v "${{ github.sha }}" '.version == $v' response.json
+
+      - name: Check the website
+        run: |
+          WEBSITE_URL=$(jq -r '.website_url.value' outputs.json)
+          API_URL=$(jq -r '.api_url.value' outputs.json)
+          echo "Website: $WEBSITE_URL"
+          curl -fsS --retry 6 --retry-delay 5 --retry-all-errors "$WEBSITE_URL/config.json" | jq -e --arg u "$API_URL" '.apiUrl == $u'
+          echo "### 🚀 [Open the ${{ inputs.environment }} website]($WEBSITE_URL)" >> "$GITHUB_STEP_SUMMARY"
+
+      # 🎯 CHALLENGE (Module 5): read the smoke-test token from Secrets Manager
+      #    and call GET /admin/health with it in the x-smoke-token header.
