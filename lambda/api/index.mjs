@@ -28,7 +28,7 @@ async function smokeToken() {
 export const handler = async (event) => {
   switch (event.routeKey) {
     case 'GET /':
-      return json(200, { message: 'Hello from Commit to Cloud!', stage: STAGE, version: APP_VERSION, runtime: RUNTIME });
+      return json(200, { message: 'Hello from my pipeline!', stage: STAGE, version: APP_VERSION, runtime: RUNTIME });
 
     case 'GET /items': {
       const res = await ddb.send(new ScanCommand({ TableName: TABLE_NAME, Limit: 50 }));
