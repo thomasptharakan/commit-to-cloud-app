@@ -72,5 +72,10 @@ jobs:
           curl -fsS --retry 6 --retry-delay 5 --retry-all-errors "$WEBSITE_URL/config.json" | jq -e --arg u "$API_URL" '.apiUrl == $u'
           echo "### 🚀 [Open the ${{ inputs.environment }} website]($WEBSITE_URL)" >> "$GITHUB_STEP_SUMMARY"
 
-      # 🎯 CHALLENGE (Module 5): read the smoke-test token from Secrets Manager
-      #    and call GET /admin/health with it in the x-smoke-token header.
+      - name: Authenticated smoke test (/admin/health)
+        run: |
+          TOKEN=$(aws secretsmanager get-secret-value --secret-id "commit-to-cloud/${{ inputs.environment }}/smoke-token" --query SecretString --output text)
+          echo "::add-mask::$TOKEN"
+          API_URL=$(jq -r '.api_url.value' outputs.json)
+          curl -fsS --retry 6 --retry-delay 5 --retry-all-errors -H "x-smoke-token: $TOKEN" "$API_URL/admin/health"
+          echo

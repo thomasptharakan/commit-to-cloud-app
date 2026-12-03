@@ -117,6 +117,9 @@ resource "aws_iam_role_policy" "github_deploy_role" {
       { Sid = "ListEnvState", Effect = "Allow", Action = "s3:ListBucket", Resource = local.state_bucket_arn,
       Condition = { StringLike = { "s3:prefix" = ["app/${each.key}/*"] } } },
       { Sid = "UseEnvState", Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], Resource = "${local.state_bucket_arn}/app/${each.key}/*" },
+      # Secrets Manager appends a random suffix to the secret ARN, hence the "-*".
+      { Sid = "ReadSmokeToken", Effect = "Allow", Action = "secretsmanager:GetSecretValue",
+      Resource = "arn:${local.partition}:secretsmanager:${data.aws_region.current.region}:${local.account}:secret:commit-to-cloud/${each.key}/smoke-token-*" },
     ]
   })
 }
