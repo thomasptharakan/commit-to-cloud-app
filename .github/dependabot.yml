@@ -1,0 +1,14 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: terraform
+    directories:
+      - /infra/runner
+      - /infra/github-oidc
+      - /infra/app
+      - /infra/containers
+    schedule:
+      interval: weekly
