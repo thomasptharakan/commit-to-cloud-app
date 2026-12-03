@@ -1,0 +1,77 @@
+# Module 3: deploy the dev environment on every push to main.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - container-app/**
+      - k8s/**
+      # Changing the Hello AWS test workflow never redeploys the app.
+      - .github/workflows/hello-aws.yml
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+# Never run two deployments at the same time.
+concurrency: deploy
+
+jobs:
+  deploy-dev:
+    # Runs on your AWS CodeBuild runner (infra/runner, from Module 1): a fresh, single-use runner for each job.
+    runs-on: codebuild-commit-to-cloud-runner-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Make sure jq is installed
+        run: command -v jq >/dev/null || { if command -v sudo >/dev/null; then S=sudo; fi; $S dnf install -y jq || $S apt-get install -y jq; }
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.17.2
+          terraform_wrapper: false
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gha-deploy-${{ github.run_id }}
+
+      # Terraform keeps its state in the workshop's state bucket, and makes changes as TerraformDeployRole.
+      - name: Point Terraform at the state bucket and TerraformDeployRole
+        run: |
+          ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+          echo "TF_CLI_ARGS_init=-backend-config=bucket=commit-to-cloud-tfstate-$ACCOUNT-$AWS_REGION" >> "$GITHUB_ENV"
+          echo "TF_VAR_terraform_role_arn=arn:aws:iam::$ACCOUNT:role/TerraformDeployRole" >> "$GITHUB_ENV"
+
+      - name: Terraform init (dev state)
+        run: terraform -chdir=infra/app init -input=false -backend-config=env/dev.s3.tfbackend
+
+      - name: Unit tests
+        run: terraform -chdir=infra/app test
+
+      - name: Deploy dev
+        run: |
+          terraform -chdir=infra/app apply -auto-approve -input=false -var env_name=dev -var app_version=${{ github.sha }} -var run_id=${{ github.run_id }}
+          terraform -chdir=infra/app output -json > outputs.json
+
+      - name: Smoke test
+        run: |
+          set -o pipefail  # a failing command before | tee fails the step
+          API_URL=$(jq -r '.api_url.value' outputs.json)
+          echo "API: $API_URL"
+          curl -fsS --retry 6 --retry-delay 5 --retry-all-errors "$API_URL/" | tee response.json
+          echo  # the response has no trailing newline
+          jq -e --arg v "${{ github.sha }}" '.version == $v' response.json
+
+      - name: Check the website
+        run: |
+          WEBSITE_URL=$(jq -r '.website_url.value' outputs.json)
+          API_URL=$(jq -r '.api_url.value' outputs.json)
+          echo "Website: $WEBSITE_URL"
+          curl -fsS --retry 6 --retry-delay 5 --retry-all-errors "$WEBSITE_URL/config.json" | jq -e --arg u "$API_URL" '.apiUrl == $u'
+          echo "### 🚀 [Open the dev website]($WEBSITE_URL)" >> "$GITHUB_STEP_SUMMARY"
